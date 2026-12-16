@@ -1,0 +1,33 @@
+{
+  "id": "antigravity-neko",
+  "name": "Antigravity Starlight Neko (17 Live Forms)",
+  "displayNameZh": "星光蓝紫猫娘（全动态 17 形态）",
+  "author": "NekoPing",
+  "version": "2.2.0",
+  "sprites": {
+    "idle": "expressions/sleep.png",
+    "working": "expressions/working.png",
+    "done": "expressions/kawaii.png",
+    "input": "expressions/question.png",
+    "error": "expressions/angry.png"
+  },
+  "expressions": [
+    { "id": "sleep",    "label": "打盹待机",   "role": "idle",    "file": "expressions/sleep.png",    "sheet": "sheets/sleep.sheet.png",    "frameCount": 16, "columns": 4, "fps": 9,  "loopMode": "pingpong" },
+    { "id": "working",  "label": "AI敲码打工", "role": "working", "file": "expressions/working.png",  "sheet": "sheets/working.sheet.png",  "frameCount": 16, "columns": 4, "fps": 12, "loopMode": "pingpong" },
+    { "id": "salute",   "label": "敬礼交给我", "role": "working", "file": "expressions/salute.png",   "sheet": "sheets/salute.sheet.png",   "frameCount": 16, "columns": 4, "fps": 10, "loopMode": "pingpong" },
+    { "id": "goodnews", "label": "举喜报横幅", "role": "done",    "file": "expressions/goodnews.png", "sheet": "sheets/goodnews.sheet.png", "frameCount": 16, "columns": 4, "fps": 10, "loopMode": "pingpong" },
+    { "id": "allfine",  "label": "一切正常？", "role": "error",   "file": "expressions/allfine.png",  "sheet": "sheets/allfine.sheet.png",  "frameCount": 16, "columns": 4, "fps": 10, "loopMode": "pingpong" },
+    { "id": "ok",       "label": "证件照",     "role": "done",    "file": "expressions/ok.png",       "sheet": "sheets/ok.sheet.png",       "frameCount": 16, "columns": 4, "fps": 9,  "loopMode": "pingpong" },
+    { "id": "kawaii",   "label": "超可爱完成", "role": "done",    "file": "expressions/kawaii.png",   "sheet": "sheets/kawaii.sheet.png",   "frameCount": 16, "columns": 4, "fps": 11, "loopMode": "pingpong" },
+    { "id": "tongue",   "label": "调皮搞定",   "role": "done",    "file": "expressions/tongue.png",   "sheet": "sheets/tongue.sheet.png",   "frameCount": 16, "columns": 4, "fps": 10, "loopMode": "pingpong" },
+    { "id": "question", "label": "问号待输入", "role": "input",   "file": "expressions/question.png", "sheet": "sheets/question.sheet.png", "frameCount": 16, "columns": 4, "fps": 11, "loopMode": "pingpong" },
+    { "id": "panic",    "label": "慌张报错",   "role": "error",   "file": "expressions/panic.png",    "sheet": "sheets/panic.sheet.png",    "frameCount": 16, "columns": 4, "fps": 12, "loopMode": "pingpong" },
+    { "id": "angry",    "label": "炸毛报错",   "role": "error",   "file": "expressions/angry.png",    "sheet": "sheets/angry.sheet.png",    "frameCount": 16, "columns": 4, "fps": 11, "loopMode": "pingpong" },
+    { "id": "tea",      "label": "喝茶摸鱼",   "role": "idle",    "file": "expressions/tea.png",      "sheet": "sheets/tea.sheet.png",      "frameCount": 16, "columns": 4, "fps": 9,  "loopMode": "pingpong" },
+    { "id": "walk",     "label": "小步漫步",   "role": "idle",    "file": "expressions/walk.png",     "sheet": "sheets/walk.sheet.png",     "frameCount": 16, "columns": 4, "fps": 12, "loopMode": "pingpong" },
+    { "id": "drag",     "label": "拎起晃悠",   "role": "idle",    "file": "expressions/drag.png",     "sheet": "sheets/drag.sheet.png",     "frameCount": 16, "columns": 4, "fps": 10, "loopMode": "pingpong" },
+    { "id": "brush",    "label": "梳头陪伴",   "role": "idle",    "file": "expressions/brush.png",    "sheet": "sheets/brush.sheet.png",    "frameCount": 16, "columns": 4, "fps": 9,  "loopMode": "pingpong" },
+    { "id": "hat",      "label": "草帽度假",   "role": "idle",    "file": "expressions/hat.png",      "sheet": "sheets/hat.sheet.png",      "frameCount": 16, "columns": 4, "fps": 9,  "loopMode": "pingpong" },
+    { "id": "yawn",     "label": "犯困哈欠",   "role": "idle",    "file": "expressions/yawn.png",     "sheet": "sheets/yawn.sheet.png",     "frameCount": 16, "columns": 4, "fps": 8,  "loopMode": "pingpong" }
+  ]
+}

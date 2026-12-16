@@ -1,0 +1,38 @@
+﻿{
+  "neko-ping": {
+    "enabled": true,
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "\"%LOCALAPPDATA%\\NekoPing\\NekoPing.exe\" hook antigravity",
+        "timeout": 5
+      }
+    ],
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "\"%LOCALAPPDATA%\\NekoPing\\NekoPing.exe\" hook antigravity",
+        "timeout": 3
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "\"%LOCALAPPDATA%\\NekoPing\\NekoPing.exe\" hook antigravity",
+        "timeout": 5
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "ask_question",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"%LOCALAPPDATA%\\NekoPing\\NekoPing.exe\" hook antigravity",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}

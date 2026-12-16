@@ -1,0 +1,17 @@
+{
+  "name": "neko-ping",
+  "displayName": "NekoPing Catgirl Notifier",
+  "version": "0.1.0",
+  "description": "Lightweight blue-purple catgirl desktop companion & unread badge notifier for Antigravity that works even when Windows notifications are turned off.",
+  "logo": "assets/logo.png",
+  "author": {
+    "name": "hweishenh",
+    "url": "https://github.com/hweishenh"
+  },
+  "repository": "https://github.com/hweishenh/neko-ping",
+  "suggestedPrompts": [
+    "Test NekoPing completed, input-needed, and error badge notifications",
+    "Customize my NekoPing mascot skin or badge colors",
+    "Configure NekoPing sound and taskbar badge settings"
+  ]
+}

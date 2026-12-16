@@ -1,0 +1,24 @@
+{
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"%LOCALAPPDATA%\\NekoPing\\NekoPing.exe\" hook claude-code"
+          }
+        ]
+      }
+    ],
+    "Notification": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"%LOCALAPPDATA%\\NekoPing\\NekoPing.exe\" hook claude-code"
+          }
+        ]
+      }
+    ]
+  }
+}
