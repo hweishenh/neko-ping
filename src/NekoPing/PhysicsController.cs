@@ -260,11 +260,12 @@ namespace NekoPing
 
             DateTime now = DateTime.UtcNow;
 
-            // Expire idle easter egg gracefully back to default idle
+            // Expire idle easter egg gracefully into a fresh idle routine instead of snapping back to static sleep
             if (!string.IsNullOrEmpty(_activeIdleEggExpr) && now >= _idleEggUntilUtc)
             {
                 ClearIdleEgg();
-                _controller.OnRoamEnded();
+                _roamCooldownUntilUtc = now.AddSeconds(12 + _rng.Next(12));
+                _controller.OnIdleRoutineExpired();
                 return;
             }
 
@@ -272,18 +273,18 @@ namespace NekoPing
             if (now < _roamCooldownUntilUtc) return;
 
             bool isLateNight = (DateTime.Now.Hour >= 23 || DateTime.Now.Hour < 5);
-            double minIdleSec = isLateNight ? 36.0 : 22.0;
+            double minIdleSec = isLateNight ? 18.0 : 14.0;
             if ((now - _lastUserInteractionUtc).TotalSeconds < minIdleSec) return;
 
-            // Daytime: 60% gentle stroll + talk; Late night: mostly cozy dozing/tea with occasional quiet stroll
-            double strollChance = isLateNight ? 0.30 : 0.62;
+            // Daytime: 48% stroll + 52% cozy idle pose shift; Late night: 26% quiet stroll + 74% varied cozy poses
+            double strollChance = isLateNight ? 0.26 : 0.48;
             if (_rng.NextDouble() < strollChance)
             {
                 StartTaskbarStroll();
             }
             else
             {
-                _roamCooldownUntilUtc = now.AddSeconds((isLateNight ? 36 : 22) + _rng.Next(24));
+                _roamCooldownUntilUtc = now.AddSeconds((isLateNight ? 20 : 15) + _rng.Next(14));
                 TriggerRandomIdleEgg();
             }
         }
@@ -336,15 +337,16 @@ namespace NekoPing
 
         private void TriggerRandomIdleEgg()
         {
+            // All 5 cozy idle postures remain available day & night (with shuffle-bag anti-repeat in AppController)
             bool isLateNight = (DateTime.Now.Hour >= 23 || DateTime.Now.Hour < 5);
             string[] candidates = isLateNight
-                ? new string[] { "sleep", "yawn", "tea", "sleep" }
+                ? new string[] { "yawn", "sleep", "tea", "brush", "hat" }
                 : new string[] { "tea", "hat", "brush", "yawn", "sleep" };
-            string pick = _controller.PickAvailableExpressionFrom(candidates);
+            string pick = _controller.PickFreshExpressionFrom(candidates);
             if (string.IsNullOrWhiteSpace(pick)) return;
 
             _activeIdleEggExpr = pick;
-            _idleEggUntilUtc = DateTime.UtcNow.AddSeconds(16 + _rng.Next(14));
+            _idleEggUntilUtc = DateTime.UtcNow.AddSeconds(15 + _rng.Next(13));
             _controller.OnIdleEggTriggered(pick);
         }
 

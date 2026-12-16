@@ -44,6 +44,7 @@ namespace NekoPing
         private readonly Dictionary<string, SpriteAnimationClip> _clips;
         private readonly LinkedList<string> _clipLru;
         private readonly List<ExpressionItem> _expressions;
+        private readonly Queue<string> _recentExpressions = new Queue<string>();
         private readonly Random _rng = new Random();
         private string _activeSkinDir = "";
         private const int MaxCachedClips = 4;
@@ -65,6 +66,7 @@ namespace NekoPing
         private DateTime _hoverSuppressUntilUtc = DateTime.MinValue;
         private bool _protectSpeechFromHover = false;
         private string _activeComedyExprOverride = "";
+        private string _activeIdleVarietyExpr = "";
         private int _typingBeatCounter = 0;
 
         // Desktop-pet interactive click state machine (Levels 0..4)
@@ -430,6 +432,61 @@ namespace NekoPing
             return avail[_rng.Next(avail.Count)];
         }
 
+        /// <summary>
+        /// Shuffle-bag anti-repeat picker: strongly avoids the current expression and the last
+        /// 3 shown expressions so every form (brush, hat, yawn, tea, salute, goodnews, allfine...)
+        /// gets fresh, balanced screen time instead of looping the same 2 poses.
+        /// </summary>
+        public string PickFreshExpressionFrom(string[] candidates)
+        {
+            if (candidates == null || candidates.Length == 0) return "";
+            List<string> avail = new List<string>();
+            for (int i = 0; i < candidates.Length; i++)
+            {
+                string c = candidates[i];
+                if (_sprites.ContainsKey(c) && !avail.Contains(c))
+                {
+                    avail.Add(c);
+                }
+            }
+            if (avail.Count == 0) return "";
+
+            List<string> fresh = new List<string>();
+            for (int i = 0; i < avail.Count; i++)
+            {
+                string id = avail[i];
+                if (!string.Equals(id, _currentMascotExprId, StringComparison.OrdinalIgnoreCase) &&
+                    !_recentExpressions.Contains(id))
+                {
+                    fresh.Add(id);
+                }
+            }
+            if (fresh.Count == 0)
+            {
+                for (int i = 0; i < avail.Count; i++)
+                {
+                    if (!string.Equals(avail[i], _currentMascotExprId, StringComparison.OrdinalIgnoreCase))
+                    {
+                        fresh.Add(avail[i]);
+                    }
+                }
+            }
+
+            string picked = fresh.Count > 0 ? fresh[_rng.Next(fresh.Count)] : avail[_rng.Next(avail.Count)];
+            RecordShownExpression(picked);
+            return picked;
+        }
+
+        private void RecordShownExpression(string exprId)
+        {
+            if (string.IsNullOrWhiteSpace(exprId)) return;
+            _recentExpressions.Enqueue(exprId);
+            while (_recentExpressions.Count > 4)
+            {
+                _recentExpressions.Dequeue();
+            }
+        }
+
         private string ResolveExpressionIdForState(string stateKind)
         {
             if (_isDragOverride && _sprites.ContainsKey("drag"))
@@ -486,6 +543,10 @@ namespace NekoPing
             if (_physics != null && _physics.IsIdleEggActive && _sprites.ContainsKey(_physics.ActiveIdleEggExpr))
             {
                 return _physics.ActiveIdleEggExpr;
+            }
+            if (!string.IsNullOrWhiteSpace(_activeIdleVarietyExpr) && _sprites.ContainsKey(_activeIdleVarietyExpr))
+            {
+                return _activeIdleVarietyExpr;
             }
 
             if (_sprites.ContainsKey(Config.IdleExpression)) return Config.IdleExpression;
@@ -703,6 +764,22 @@ namespace NekoPing
             }
         }
 
+        public void OnIdleRoutineExpired()
+        {
+            // Gracefully rotate to another cozy idle form instead of snapping back to the same static sleep every time
+            if (Config.AutoSceneMode && TotalUnread == 0 && !_isAiWorking && _petLevel == 0)
+            {
+                string nextIdle = PickFreshExpressionFrom(new string[] { "sleep", "tea", "brush", "hat", "yawn" });
+                if (!string.IsNullOrWhiteSpace(nextIdle))
+                {
+                    _activeIdleVarietyExpr = nextIdle;
+                    ApplyMascotVisual(nextIdle, "idle");
+                    return;
+                }
+            }
+            RefreshMascotSpriteForCurrentState();
+        }
+
         public void OnRoamEnded()
         {
             RefreshMascotSpriteForCurrentState();
@@ -723,7 +800,7 @@ namespace NekoPing
                         return;
                     }
 
-                    _physics.NotifyUserInteraction();
+                    // Don't reset autonomous idle-routine timer on normal keyboard typing — only bounce!
                     _mascot.PlayTypingBounce();
                     _typingBeatCounter++;
 
@@ -817,13 +894,16 @@ namespace NekoPing
             DateTime now = DateTime.UtcNow;
             string prevExpr = _currentMascotExprId;
 
-            // Level 4 (炸毛): left-click immediately calms her back to Level 0
+            // Level 4 (炸毛): left-click immediately calms her back to Level 0 with a story-fitting posture!
             if (_petLevel == 4)
             {
                 _petLevel = 0;
                 _comboClickCount = 0;
                 _lastPokeUtc = DateTime.MinValue;
-                string idleExpr = ResolveCalmIdleExpression();
+                // Right after getting ruffled, naturally brush hair / sip tea / relax with hat / yawn / sleep
+                string idleExpr = PickFreshExpressionFrom(new string[] { "brush", "tea", "hat", "yawn", "sleep" });
+                if (string.IsNullOrWhiteSpace(idleExpr)) idleExpr = ResolveCalmIdleExpression();
+                _activeIdleVarietyExpr = idleExpr;
                 ApplyPetExpression(idleExpr, "idle", false);
                 _mascot.Particles.EmitLoveHeart(_mascot.Width, _mascot.Height);
                 SayMascotLine(_dialogue.GetRichPokeLine(0, true, 1, prevExpr, idleExpr, _isAiWorking), 3000, "care", true);
@@ -867,20 +947,24 @@ namespace NekoPing
             _petLevel = nextLevel;
             if (_petLevel == 1)
             {
-                ApplyPetExpression("ok", EventKind.Completed, false);
+                string pick = PickFreshExpressionFrom(new string[] { "ok", "salute", "ok" });
+                if (string.IsNullOrWhiteSpace(pick)) pick = "ok";
+                ApplyPetExpression(pick, EventKind.Completed, false);
                 _mascot.Particles.EmitLoveHeart(_mascot.Width, _mascot.Height);
-                SayMascotLine(_dialogue.GetRichPokeLine(1, false, _comboClickCount, prevExpr, "ok", _isAiWorking), 2900, "chat", true);
+                SayMascotLine(_dialogue.GetRichPokeLine(1, false, _comboClickCount, prevExpr, pick, _isAiWorking), 2900, "chat", true);
             }
             else if (_petLevel == 2)
             {
-                string pick = PickRandomAvailable("tongue", "kawaii");
+                string pick = PickFreshExpressionFrom(new string[] { "tongue", "kawaii", "goodnews" });
+                if (string.IsNullOrWhiteSpace(pick)) pick = PickRandomAvailable("tongue", "kawaii");
                 ApplyPetExpression(pick, EventKind.Completed, false);
                 _mascot.Particles.EmitCelebration(_mascot.Width, _mascot.Height);
                 SayMascotLine(_dialogue.GetRichPokeLine(2, false, _comboClickCount, prevExpr, pick, _isAiWorking), 2900, "done", true);
             }
             else if (_petLevel == 3)
             {
-                string pick = PickRandomAvailable("question", "panic");
+                string pick = PickFreshExpressionFrom(new string[] { "question", "panic", "allfine" });
+                if (string.IsNullOrWhiteSpace(pick)) pick = PickRandomAvailable("question", "panic");
                 ApplyPetExpression(pick, EventKind.Input, false);
                 SayMascotLine(_dialogue.GetRichPokeLine(3, false, _comboClickCount, prevExpr, pick, _isAiWorking), 2900, "work", true);
             }
@@ -1421,13 +1505,13 @@ namespace NekoPing
             _activeComedyExprOverride = "";
             if (Config.AutoSceneMode)
             {
-                if (_activeStateKind == EventKind.Error && _sprites.ContainsKey("allfine") && _rng.NextDouble() < 0.36)
+                if (_activeStateKind == EventKind.Error)
                 {
-                    _activeComedyExprOverride = "allfine";
+                    _activeComedyExprOverride = PickFreshExpressionFrom(new string[] { "allfine", "angry", "panic" });
                 }
-                else if (_activeStateKind == EventKind.Completed && _sprites.ContainsKey("goodnews") && _rng.NextDouble() < 0.40)
+                else if (_activeStateKind == EventKind.Completed)
                 {
-                    _activeComedyExprOverride = "goodnews";
+                    _activeComedyExprOverride = PickFreshExpressionFrom(new string[] { "goodnews", "kawaii", "tongue" });
                 }
             }
             _physics.NotifyUserInteraction();
@@ -1528,6 +1612,14 @@ namespace NekoPing
             TotalUnread = 0;
             ErrorUnread = 0;
             _activeComedyExprOverride = "";
+            if (Config.AutoSceneMode && !_isAiWorking)
+            {
+                string freshIdle = PickFreshExpressionFrom(new string[] { "tea", "brush", "hat", "yawn", "sleep" });
+                if (!string.IsNullOrWhiteSpace(freshIdle))
+                {
+                    _activeIdleVarietyExpr = freshIdle;
+                }
+            }
             _activeStateKind = _isAiWorking ? EventKind.Working : "idle";
             _focusWatchTimer.Stop();
             RefreshMascotSpriteForCurrentState();

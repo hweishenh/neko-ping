@@ -288,6 +288,30 @@ namespace NekoPing
             if (calmedFromAngry)
             {
                 _lastCalmedUtc = now;
+                if (next == "brush")
+                {
+                    return PickFresh(new string[]
+                    {
+                        "哼…算你识相，我先拿小梳子把炸开的呆毛顺平 ♥",
+                        "好嘛不气了~ 刚刚气得头发都翘起来了，容我梳一下 ✨"
+                    });
+                }
+                if (next == "tea")
+                {
+                    return PickFresh(new string[]
+                    {
+                        "呼~ 喝口星空茶消消气，这次就原谅你啦 ♥",
+                        "哼哼，陪我喝杯热茶就算和好，下不为例哦 ☕"
+                    });
+                }
+                if (next == "hat")
+                {
+                    return PickFresh(new string[]
+                    {
+                        "戴上草帽假装忘掉刚才的事~ 心情瞬间变好啦 👒",
+                        "不跟人类计较了，我去海边吹吹风消消气 ✨"
+                    });
+                }
                 if (_angryCountThisSession >= 3)
                 {
                     return PickFresh(new string[]
@@ -346,9 +370,17 @@ namespace NekoPing
                 });
             }
 
-            // 3. Level 3 (问号 / 慌张 — rapid double-tap or getting flustered)
+            // 3. Level 3 (问号 / 慌张 / 一切正常？ — rapid double-tap or getting flustered)
             if (petLevel == 3)
             {
+                if (next == "allfine")
+                {
+                    return PickFresh(new string[]
+                    {
+                        "一切正常？（冒冷汗）你继续戳下去我可不敢保证哦！",
+                        "表面一切正常？其实猫娘内心已经开始慌张啦~"
+                    });
+                }
                 if (comboCount >= 2)
                 {
                     return PickFresh(new string[]
@@ -375,9 +407,17 @@ namespace NekoPing
                 });
             }
 
-            // 4. Level 2 (调皮 / 超可爱 — playful, affectionate, cheeky)
+            // 4. Level 2 (调皮 / 超可爱 / 举喜报 — playful, affectionate, cheeky)
             if (petLevel == 2)
             {
+                if (next == "goodnews")
+                {
+                    return PickFresh(new string[]
+                    {
+                        "喜报！今天也被主人好好摸摸头啦 ✨",
+                        "高举喜报横幅！跟你一起写代码心情值 +100% ✌️"
+                    });
+                }
                 if (next == "tongue")
                 {
                     return PickFresh(new string[]
@@ -398,6 +438,14 @@ namespace NekoPing
             }
 
             // 5. Level 1 (首次轻戳 — hyper context-aware!)
+            if (next == "salute")
+            {
+                return PickFresh(new string[]
+                {
+                    "收到召唤！星光猫娘敬礼待命，有什么任务尽管交给我 ✦",
+                    "报到！今天的代码和 Bug 全部包在我身上~"
+                });
+            }
             // 5a. Just calmed her down seconds ago and poked right back!
             if ((now - _lastCalmedUtc).TotalSeconds < 6.0)
             {
