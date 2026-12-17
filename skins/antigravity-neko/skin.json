@@ -2,8 +2,8 @@
   "id": "antigravity-neko",
   "name": "Antigravity Starlight Neko (17 Live Forms)",
   "displayNameZh": "星光蓝紫猫娘（全动态 17 形态）",
-  "author": "NekoPing",
-  "version": "2.2.0",
+  "author": "NekoPing (Original character source: Bilibili ZipzipPipe; derivative inspiration: 在喝奶茶)",
+  "version": "2.3.0",
   "sprites": {
     "idle": "expressions/sleep.png",
     "working": "expressions/working.png",

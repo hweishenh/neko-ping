@@ -587,6 +587,7 @@ namespace NekoPing
                     _controller.ToggleAlertSounds();
                     RebuildContent();
                 }),
+                CreateTypingSoundRow(cfg, inkPrimary, inkMuted, surfaceHover, isLight),
                 CreateSettingRow("浅色云瓷主题", "关闭时使用黑曜石暗黑玻璃质感", isLight, inkPrimary, inkMuted, surfaceHover, isLight, delegate
                 {
                     _controller.ToggleTheme();
@@ -711,6 +712,225 @@ namespace NekoPing
             row.MouseEnter += delegate { row.Background = hoverBg; };
             row.MouseLeave += delegate { row.Background = Brushes.Transparent; };
             row.MouseLeftButtonUp += delegate { onToggle(); };
+            return row;
+        }
+
+        private Border CreateTypingSoundRow(NekoConfig cfg, Brush inkPrimary, Brush inkMuted, Brush hoverBg, bool isLight)
+        {
+            bool isOn = cfg.EnableTypingSound;
+            int vol = Math.Max(0, Math.Min(100, cfg.TypingSoundVolume));
+
+            Border row = new Border
+            {
+                Padding = new Thickness(12, 9, 12, 9),
+                Background = Brushes.Transparent
+            };
+
+            StackPanel container = new StackPanel();
+
+            // Header row (clickable to toggle on/off)
+            Grid header = new Grid { Cursor = Cursors.Hand, Background = Brushes.Transparent };
+            header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            StackPanel textCol = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 0) };
+            textCol.Children.Add(new TextBlock
+            {
+                Text = "打字伴奏音效",
+                FontFamily = new FontFamily("Microsoft YaHei UI, Segoe UI"),
+                FontSize = 11.8,
+                FontWeight = FontWeights.Medium,
+                Foreground = inkPrimary
+            });
+            textCol.Children.Add(new TextBlock
+            {
+                Text = "敲键盘时播放柔和哒哒伴奏 · 默认低音量可随时关闭",
+                FontFamily = new FontFamily("Microsoft YaHei UI, Segoe UI"),
+                FontSize = 10,
+                Foreground = inkMuted,
+                Margin = new Thickness(0, 1.5, 0, 0),
+                TextTrimming = TextTrimming.CharacterEllipsis
+            });
+            Grid.SetColumn(textCol, 0);
+            header.Children.Add(textCol);
+
+            Border toggleTrack = new Border
+            {
+                Width = 36,
+                Height = 20,
+                CornerRadius = new CornerRadius(10),
+                Padding = new Thickness(2.5),
+                VerticalAlignment = VerticalAlignment.Center,
+                Background = isOn
+                    ? (Brush)new LinearGradientBrush(Color.FromRgb(129, 140, 248), Color.FromRgb(244, 153, 224), new Point(0, 0), new Point(1, 0))
+                    : new SolidColorBrush(isLight ? Color.FromRgb(203, 213, 225) : Color.FromArgb(255, 45, 52, 72))
+            };
+            toggleTrack.Child = new Border
+            {
+                Width = 15,
+                Height = 15,
+                CornerRadius = new CornerRadius(7.5),
+                Background = Brushes.White,
+                HorizontalAlignment = isOn ? HorizontalAlignment.Right : HorizontalAlignment.Left
+            };
+            Grid.SetColumn(toggleTrack, 1);
+            header.Children.Add(toggleTrack);
+
+            header.MouseLeftButtonUp += delegate(object s, MouseButtonEventArgs e)
+            {
+                e.Handled = true;
+                _controller.ToggleTypingSound();
+                RebuildContent();
+            };
+            container.Children.Add(header);
+
+            // Custom sleek volume slider row
+            Grid volRow = new Grid
+            {
+                Margin = new Thickness(0, 8, 0, 1),
+                Opacity = isOn ? 1.0 : 0.45
+            };
+            volRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            volRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            volRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(36) });
+
+            TextBlock volLabel = new TextBlock
+            {
+                Text = "音量",
+                FontFamily = new FontFamily("Microsoft YaHei UI, Segoe UI"),
+                FontSize = 10,
+                Foreground = inkMuted,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 8, 0)
+            };
+            Grid.SetColumn(volLabel, 0);
+            volRow.Children.Add(volLabel);
+
+            Grid sliderHost = new Grid
+            {
+                Height = 16,
+                VerticalAlignment = VerticalAlignment.Center,
+                Background = Brushes.Transparent,
+                Cursor = Cursors.Hand
+            };
+
+            Border railBg = new Border
+            {
+                Height = 4.5,
+                CornerRadius = new CornerRadius(2.25),
+                VerticalAlignment = VerticalAlignment.Center,
+                Background = new SolidColorBrush(isLight ? Color.FromArgb(32, 15, 23, 42) : Color.FromArgb(36, 255, 255, 255))
+            };
+            sliderHost.Children.Add(railBg);
+
+            Border railFill = new Border
+            {
+                Height = 4.5,
+                CornerRadius = new CornerRadius(2.25),
+                VerticalAlignment = VerticalAlignment.Center,
+                HorizontalAlignment = HorizontalAlignment.Left,
+                Background = new LinearGradientBrush(Color.FromRgb(129, 140, 248), Color.FromRgb(244, 153, 224), new Point(0, 0), new Point(1, 0))
+            };
+            sliderHost.Children.Add(railFill);
+
+            Border thumb = new Border
+            {
+                Width = 12,
+                Height = 12,
+                CornerRadius = new CornerRadius(6),
+                VerticalAlignment = VerticalAlignment.Center,
+                HorizontalAlignment = HorizontalAlignment.Left,
+                Background = Brushes.White,
+                BorderBrush = new SolidColorBrush(Color.FromArgb(165, 167, 139, 250)),
+                BorderThickness = new Thickness(1.2)
+            };
+            sliderHost.Children.Add(thumb);
+
+            TextBlock pctLabel = new TextBlock
+            {
+                Text = string.Format("{0}%", vol),
+                FontFamily = new FontFamily("Segoe UI"),
+                FontSize = 10.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = isOn ? inkPrimary : inkMuted,
+                HorizontalAlignment = HorizontalAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            Grid.SetColumn(pctLabel, 2);
+            volRow.Children.Add(pctLabel);
+
+            int currentVol = vol;
+            bool draggingSlider = false;
+
+            Action<int> updateSliderVisuals = delegate(int v)
+            {
+                double w = sliderHost.ActualWidth;
+                if (w <= 12) w = 230;
+                double ratio = Math.Max(0.0, Math.Min(1.0, v / 100.0));
+                railFill.Width = Math.Max(4.5, ratio * w);
+                double thumbLeft = ratio * Math.Max(0.0, w - 12.0);
+                thumb.Margin = new Thickness(thumbLeft, 0, 0, 0);
+                pctLabel.Text = string.Format("{0}%", v);
+            };
+
+            sliderHost.SizeChanged += delegate { updateSliderVisuals(currentVol); };
+            sliderHost.Loaded += delegate { updateSliderVisuals(currentVol); };
+
+            Func<MouseEventArgs, int> computeVolFromMouse = delegate(MouseEventArgs e)
+            {
+                double w = sliderHost.ActualWidth;
+                if (w <= 1) return currentVol;
+                double x = e.GetPosition(sliderHost).X;
+                double ratio = Math.Max(0.0, Math.Min(1.0, x / w));
+                return (int)Math.Round(ratio * 100.0);
+            };
+
+            sliderHost.MouseLeftButtonDown += delegate(object s, MouseButtonEventArgs e)
+            {
+                e.Handled = true;
+                draggingSlider = true;
+                sliderHost.CaptureMouse();
+                currentVol = computeVolFromMouse(e);
+                updateSliderVisuals(currentVol);
+                _controller.SetTypingSoundVolume(currentVol, false);
+            };
+
+            sliderHost.MouseMove += delegate(object s, MouseEventArgs e)
+            {
+                if (!draggingSlider) return;
+                e.Handled = true;
+                int nv = computeVolFromMouse(e);
+                if (nv != currentVol)
+                {
+                    currentVol = nv;
+                    updateSliderVisuals(currentVol);
+                    _controller.SetTypingSoundVolume(currentVol, false);
+                }
+            };
+
+            sliderHost.MouseLeftButtonUp += delegate(object s, MouseButtonEventArgs e)
+            {
+                if (!draggingSlider) return;
+                e.Handled = true;
+                draggingSlider = false;
+                try { sliderHost.ReleaseMouseCapture(); } catch { }
+                currentVol = computeVolFromMouse(e);
+                bool wasOff = !isOn;
+                updateSliderVisuals(currentVol);
+                _controller.SetTypingSoundVolume(currentVol, true);
+                if (wasOff && currentVol > 0)
+                {
+                    RebuildContent();
+                }
+            };
+
+            Grid.SetColumn(sliderHost, 1);
+            volRow.Children.Add(sliderHost);
+            container.Children.Add(volRow);
+
+            row.Child = container;
+            row.MouseEnter += delegate { row.Background = hoverBg; };
+            row.MouseLeave += delegate { row.Background = Brushes.Transparent; };
             return row;
         }
 

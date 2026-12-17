@@ -814,10 +814,23 @@ namespace NekoPing
 
         private void OnGlobalKeystrokeBeat()
         {
-            if (!Config.EnableKeyboardRhythm || _isStandbySleeping || _hiddenForFullscreen || !_mascot.IsVisible)
+            if ((!Config.EnableKeyboardRhythm && !Config.EnableTypingSound) ||
+                _isStandbySleeping || _hiddenForFullscreen || !_mascot.IsVisible)
             {
                 return;
             }
+
+            // Ultra-low-latency cozy key-tap sound directly off the beat callback (skips Dispatcher lag)
+            if (Config.EnableTypingSound && !Config.Paused && Config.TypingSoundVolume > 0)
+            {
+                SoundPlayerService.PlayTypingTap(Config.TypingSoundVolume);
+            }
+
+            if (!Config.EnableKeyboardRhythm)
+            {
+                return;
+            }
+
             _app.Dispatcher.BeginInvoke(new Action(delegate
             {
                 try
@@ -901,7 +914,8 @@ namespace NekoPing
 
         private void SyncKeyboardHookState()
         {
-            bool shouldListen = Config.EnableKeyboardRhythm && !_isStandbySleeping && !_hiddenForFullscreen && Config.ShowMascot;
+            bool shouldListen = (Config.EnableKeyboardRhythm || Config.EnableTypingSound) &&
+                                !_isStandbySleeping && !_hiddenForFullscreen && Config.ShowMascot;
             _keyHook.SetEnabled(shouldListen);
         }
 
@@ -1815,6 +1829,33 @@ namespace NekoPing
             ConfigManager.Save(Config);
         }
 
+        public void ToggleTypingSound()
+        {
+            Config.EnableTypingSound = !Config.EnableTypingSound;
+            ConfigManager.Save(Config);
+            SyncKeyboardHookState();
+            if (Config.EnableTypingSound && !Config.Paused && Config.TypingSoundVolume > 0)
+            {
+                SoundPlayerService.PlayTypingTap(Config.TypingSoundVolume, true);
+            }
+        }
+
+        public void SetTypingSoundVolume(int volumePercent, bool playPreview)
+        {
+            int clamped = Math.Max(0, Math.Min(100, volumePercent));
+            Config.TypingSoundVolume = clamped;
+            if (clamped > 0 && !Config.EnableTypingSound)
+            {
+                Config.EnableTypingSound = true;
+                SyncKeyboardHookState();
+            }
+            ConfigManager.Save(Config);
+            if (playPreview && Config.EnableTypingSound && !Config.Paused && clamped > 0)
+            {
+                SoundPlayerService.PlayTypingTap(clamped, true);
+            }
+        }
+
         public void ToggleTheme()
         {
             Config.Theme = string.Equals(Config.Theme, "light", StringComparison.OrdinalIgnoreCase) ? "dark" : "light";
@@ -2035,6 +2076,7 @@ namespace NekoPing
             catch { }
             _physics.Dispose();
             _keyHook.Dispose();
+            SoundPlayerService.Dispose();
             _ipc.Dispose();
             _tray.Dispose();
             _taskbarOverlay.Close();

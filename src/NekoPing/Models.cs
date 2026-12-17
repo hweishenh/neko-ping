@@ -59,6 +59,8 @@ namespace NekoPing
         public bool SoundOnCompleted { get; set; }
         public bool SoundOnInput { get; set; }
         public bool SoundOnError { get; set; }
+        public bool EnableTypingSound { get; set; }
+        public int TypingSoundVolume { get; set; }
         public bool Paused { get; set; }
         public bool FollowTargetApp { get; set; }
         public bool AutoHideInFullscreen { get; set; }
@@ -95,6 +97,8 @@ namespace NekoPing
             SoundOnCompleted = false;
             SoundOnInput = true;
             SoundOnError = true;
+            EnableTypingSound = true;
+            TypingSoundVolume = 26;
             Paused = false;
             FollowTargetApp = false;
             AutoHideInFullscreen = true;

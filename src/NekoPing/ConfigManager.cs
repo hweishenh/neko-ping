@@ -83,6 +83,8 @@ namespace NekoPing
             if (string.IsNullOrWhiteSpace(cfg.Theme)) cfg.Theme = "dark";
             if (cfg.BubbleDurationMs < 1500) cfg.BubbleDurationMs = 5000;
             if (cfg.MascotSize < 88 || cfg.MascotSize > 240) cfg.MascotSize = 144;
+            if (cfg.TypingSoundVolume < 0) cfg.TypingSoundVolume = 0;
+            if (cfg.TypingSoundVolume > 100) cfg.TypingSoundVolume = 100;
             if (string.IsNullOrWhiteSpace(cfg.BadgeNormalColor)) cfg.BadgeNormalColor = "#2563EB";
             if (string.IsNullOrWhiteSpace(cfg.BadgeErrorColor)) cfg.BadgeErrorColor = "#9333EA";
             if (string.IsNullOrWhiteSpace(cfg.BadgeTextColor)) cfg.BadgeTextColor = "#FFFFFF";
