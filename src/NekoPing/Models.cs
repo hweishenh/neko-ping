@@ -154,6 +154,10 @@ namespace NekoPing
     {
         public bool HasExternalQuota { get; set; }
         public bool AgyCliFound { get; set; }
+        public bool IsRefreshing { get; set; }
+        public bool IsCachedStale { get; set; }
+        public bool NeedsLogin { get; set; }
+        public long LastSyncedUtcMs { get; set; }
         public string SourceLabel { get; set; }
         public List<QuotaBucket> Groups { get; set; }
         public double FiveHourRemainingPercent { get; set; }

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Net.NetworkInformation;
 using System.Windows;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
@@ -39,6 +40,10 @@ namespace NekoPing
         private readonly DispatcherTimer _typingReleaseTimer;
         private readonly DispatcherTimer _aiWorkingTimeoutTimer;
         private readonly DispatcherTimer _saluteIntroTimer;
+        private readonly DispatcherTimer _quotaSyncTimer;
+        private readonly DispatcherTimer _networkRetryTimer;
+        private int _bootQuotaRetryStep = 0;
+        private List<ConversationEntry> _lastHoverConversations = new List<ConversationEntry>();
         private readonly Dictionary<string, BitmapSource> _sprites;
         private readonly Dictionary<string, ExpressionItem> _exprMap;
         private readonly Dictionary<string, SpriteAnimationClip> _clips;
@@ -229,11 +234,33 @@ namespace NekoPing
             _ipc = new IpcBridge();
             _ipc.StartServer(OnIpcEventReceived);
 
-            // Pre-warm official agy CLI quota cache in the background so the very first hover is instant
-            System.Threading.ThreadPool.QueueUserWorkItem(delegate
+            // Live quota sync callback + boot/network auto-recovery scheduler
+            _agClient.QuotaRefreshed += OnBackgroundQuotaRefreshed;
+
+            _quotaSyncTimer = new DispatcherTimer();
+            _quotaSyncTimer.Interval = TimeSpan.FromSeconds(15);
+            _quotaSyncTimer.Tick += OnQuotaSyncTimerTick;
+            _quotaSyncTimer.Start();
+
+            _networkRetryTimer = new DispatcherTimer();
+            _networkRetryTimer.Interval = TimeSpan.FromSeconds(4);
+            _networkRetryTimer.Tick += delegate
             {
-                try { _agClient.RefreshQuotaNow(); } catch { }
-            });
+                _networkRetryTimer.Stop();
+                if (!_agClient.HasLiveSyncThisSession || _agClient.IsQuotaCacheStale())
+                {
+                    QueueBackgroundQuotaRefresh(true);
+                }
+            };
+            try
+            {
+                NetworkChange.NetworkAddressChanged += OnNetworkChanged;
+                NetworkChange.NetworkAvailabilityChanged += OnNetworkAvailabilityChanged;
+            }
+            catch { }
+
+            // Pre-warm official agy CLI quota cache in the background so the very first hover is instant
+            QueueBackgroundQuotaRefresh(false);
 
             // Warm circadian greeting shortly after launch (non-intrusive, respects DND/fullscreen)
             DispatcherTimer greetTimer = new DispatcherTimer();
@@ -1302,6 +1329,100 @@ namespace NekoPing
             _hoverCard.HideSmoothly();
         }
 
+        private void OnNetworkChanged(object sender, EventArgs e)
+        {
+            ScheduleNetworkQuotaRecovery();
+        }
+
+        private void OnNetworkAvailabilityChanged(object sender, NetworkAvailabilityEventArgs e)
+        {
+            if (e != null && e.IsAvailable)
+            {
+                ScheduleNetworkQuotaRecovery();
+            }
+        }
+
+        private void ScheduleNetworkQuotaRecovery()
+        {
+            try
+            {
+                _app.Dispatcher.BeginInvoke(new Action(delegate
+                {
+                    try
+                    {
+                        _networkRetryTimer.Stop();
+                        _networkRetryTimer.Start();
+                    }
+                    catch { }
+                }));
+            }
+            catch { }
+        }
+
+        private void OnQuotaSyncTimerTick(object sender, EventArgs e)
+        {
+            if (_agClient.HasLiveSyncThisSession)
+            {
+                _quotaSyncTimer.Interval = TimeSpan.FromMinutes(4);
+                if (!_isStandbySleeping && _agClient.IsQuotaCacheStale())
+                {
+                    QueueBackgroundQuotaRefresh(false);
+                }
+                return;
+            }
+
+            // Boot / VPN-warmup retry ladder: 15s -> 30s -> 60s -> 180s
+            _bootQuotaRetryStep++;
+            if (_bootQuotaRetryStep == 1) _quotaSyncTimer.Interval = TimeSpan.FromSeconds(30);
+            else if (_bootQuotaRetryStep == 2) _quotaSyncTimer.Interval = TimeSpan.FromSeconds(60);
+            else _quotaSyncTimer.Interval = TimeSpan.FromMinutes(3);
+
+            QueueBackgroundQuotaRefresh(false);
+        }
+
+        private void QueueBackgroundQuotaRefresh(bool force)
+        {
+            System.Threading.ThreadPool.QueueUserWorkItem(delegate
+            {
+                try { _agClient.RefreshQuotaNow(force); } catch { }
+            });
+        }
+
+        private void OnBackgroundQuotaRefreshed(QuotaSnapshot freshQuota)
+        {
+            if (freshQuota == null) return;
+            try
+            {
+                _app.Dispatcher.BeginInvoke(new Action(delegate
+                {
+                    try
+                    {
+                        if (_agClient.HasLiveSyncThisSession)
+                        {
+                            _quotaSyncTimer.Interval = TimeSpan.FromMinutes(4);
+                        }
+                        if (_hoverCard.IsVisible && !_menuPopup.IsVisible)
+                        {
+                            _hoverCard.UpdateContentInPlace(_mascot, freshQuota, _lastHoverConversations);
+                        }
+                    }
+                    catch { }
+                }));
+            }
+            catch { }
+        }
+
+        public void ForceRefreshQuotaFromHover()
+        {
+            QuotaSnapshot pending = _agClient.ReadQuotaSnapshotCachedOnly();
+            pending.IsRefreshing = true;
+            if (_hoverCard.IsVisible && !_menuPopup.IsVisible)
+            {
+                _hoverCard.UpdateContentInPlace(_mascot, pending, _lastHoverConversations);
+            }
+            QueueBackgroundQuotaRefresh(true);
+        }
+
         public void ShowHoverCardAsync(bool forceShow)
         {
             int reqId = ++_hoverRequestSeq;
@@ -1312,11 +1433,16 @@ namespace NekoPing
                     QuotaSnapshot fastQuota = _agClient.ReadQuotaSnapshotCachedOnly();
                     List<ConversationEntry> convs = _agClient.FetchConversations(5, Config.TargetProcesses);
                     bool needRefresh = _agClient.IsQuotaCacheStale();
+                    if (needRefresh)
+                    {
+                        fastQuota.IsRefreshing = true;
+                    }
 
                     _app.Dispatcher.BeginInvoke(new Action(delegate
                     {
                         try
                         {
+                            _lastHoverConversations = convs ?? new List<ConversationEntry>();
                             if (!forceShow &&
                                 (_hoverRequestSeq != reqId || !Win32Interop.IsCursorOverWindowCore(_mascot, 0.20)))
                             {
@@ -1325,28 +1451,16 @@ namespace NekoPing
                             if (!_menuPopup.IsVisible && !_isStandbySleeping && !_hiddenForFullscreen)
                             {
                                 _speechBalloon.HideImmediately();
-                                _hoverCard.ShowNearMascot(_mascot, fastQuota, convs);
+                                _hoverCard.ShowNearMascot(_mascot, fastQuota, _lastHoverConversations);
                             }
                         }
                         catch { }
                     }));
 
-                    if (needRefresh)
+                    if (needRefresh && !_agClient.IsRefreshingQuota)
                     {
-                        QuotaSnapshot freshQuota = _agClient.RefreshQuotaNow();
-                        _app.Dispatcher.BeginInvoke(new Action(delegate
-                        {
-                            try
-                            {
-                                if (_hoverCard.IsVisible &&
-                                    (forceShow || _hoverRequestSeq == reqId) &&
-                                    !_menuPopup.IsVisible)
-                                {
-                                    _hoverCard.UpdateContentInPlace(_mascot, freshQuota, convs);
-                                }
-                            }
-                            catch { }
-                        }));
+                        // RefreshQuotaNow fires OnBackgroundQuotaRefreshed which updates _hoverCard in-place
+                        _agClient.RefreshQuotaNow(false);
                     }
                 }
                 catch { }
@@ -1782,6 +1896,10 @@ namespace NekoPing
             }
             SyncKeyboardHookState();
             SyncAllVisuals();
+            if (!_agClient.HasLiveSyncThisSession || _agClient.IsQuotaCacheStale())
+            {
+                QueueBackgroundQuotaRefresh(false);
+            }
         }
 
         public void ToggleFollowTargetApp()
@@ -1852,6 +1970,10 @@ namespace NekoPing
             }
             SyncKeyboardHookState();
             SyncAllVisuals();
+            if (!_agClient.HasLiveSyncThisSession || _agClient.IsQuotaCacheStale())
+            {
+                QueueBackgroundQuotaRefresh(false);
+            }
         }
 
         public void ToggleAutoHideInFullscreen()
@@ -1902,6 +2024,15 @@ namespace NekoPing
             _circadianTimer.Stop();
             _typingReleaseTimer.Stop();
             _aiWorkingTimeoutTimer.Stop();
+            _saluteIntroTimer.Stop();
+            _quotaSyncTimer.Stop();
+            _networkRetryTimer.Stop();
+            try
+            {
+                NetworkChange.NetworkAddressChanged -= OnNetworkChanged;
+                NetworkChange.NetworkAvailabilityChanged -= OnNetworkAvailabilityChanged;
+            }
+            catch { }
             _physics.Dispose();
             _keyHook.Dispose();
             _ipc.Dispose();

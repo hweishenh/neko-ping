@@ -221,14 +221,34 @@ namespace NekoPing
             Grid.SetColumn(qTitle, 0);
             qHeader.Children.Add(qTitle);
 
+            bool isRefreshing = (quota != null && quota.IsRefreshing);
+            bool isCachedStale = (quota != null && quota.IsCachedStale);
+            bool needsLogin = (quota != null && quota.NeedsLogin);
+
             if (hasLiveQuota)
             {
+                Color dotCol = isRefreshing
+                    ? Color.FromRgb(167, 139, 250)
+                    : (isCachedStale ? Color.FromRgb(251, 191, 36) : Color.FromRgb(52, 211, 153));
+                Color fgCol = isRefreshing
+                    ? (isLight ? Color.FromRgb(109, 40, 217) : Color.FromRgb(196, 181, 253))
+                    : (isCachedStale
+                        ? (isLight ? Color.FromRgb(180, 83, 9) : Color.FromRgb(253, 224, 71))
+                        : (isLight ? Color.FromRgb(5, 150, 105) : Color.FromRgb(110, 231, 183)));
+                string badgeText = isRefreshing
+                    ? (isCachedStale ? "缓存 · 同步中" : "刷新中…")
+                    : (isCachedStale
+                        ? "上次同步 ↻"
+                        : (string.IsNullOrWhiteSpace(quota.SourceLabel) ? "实时同步" : quota.SourceLabel));
+
                 Border liveBadge = new Border
                 {
                     CornerRadius = new CornerRadius(8),
                     Padding = new Thickness(7, 2, 7, 2),
-                    Background = new SolidColorBrush(Color.FromArgb(isLight ? (byte)22 : (byte)28, 52, 211, 153)),
-                    VerticalAlignment = VerticalAlignment.Center
+                    Background = new SolidColorBrush(Color.FromArgb(isLight ? (byte)22 : (byte)28, dotCol.R, dotCol.G, dotCol.B)),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Cursor = isRefreshing ? Cursors.Arrow : Cursors.Hand,
+                    ToolTip = isRefreshing ? "正在从 agy CLI 同步最新配额…" : "点击立即刷新配额"
                 };
                 StackPanel lp = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
                 lp.Children.Add(new Border
@@ -236,19 +256,27 @@ namespace NekoPing
                     Width = 5.5,
                     Height = 5.5,
                     CornerRadius = new CornerRadius(3),
-                    Background = new SolidColorBrush(Color.FromRgb(52, 211, 153)),
+                    Background = new SolidColorBrush(dotCol),
                     Margin = new Thickness(0, 0, 5, 0),
                     VerticalAlignment = VerticalAlignment.Center
                 });
                 lp.Children.Add(new TextBlock
                 {
-                    Text = string.IsNullOrWhiteSpace(quota.SourceLabel) ? "实时同步" : quota.SourceLabel,
+                    Text = badgeText,
                     FontFamily = new FontFamily("Microsoft YaHei UI, Segoe UI"),
                     FontSize = 9.8,
                     FontWeight = FontWeights.SemiBold,
-                    Foreground = new SolidColorBrush(isLight ? Color.FromRgb(5, 150, 105) : Color.FromRgb(110, 231, 183))
+                    Foreground = new SolidColorBrush(fgCol)
                 });
                 liveBadge.Child = lp;
+                if (!isRefreshing)
+                {
+                    liveBadge.MouseLeftButtonUp += delegate(object s, MouseButtonEventArgs args)
+                    {
+                        args.Handled = true;
+                        _controller.ForceRefreshQuotaFromHover();
+                    };
+                }
                 Grid.SetColumn(liveBadge, 1);
                 qHeader.Children.Add(liveBadge);
             }
@@ -285,11 +313,31 @@ namespace NekoPing
                 Grid.SetColumn(copyPill, 1);
                 qHeader.Children.Add(copyPill);
             }
-            else
+            else if (isRefreshing)
+            {
+                Border syncPill = new Border
+                {
+                    CornerRadius = new CornerRadius(8),
+                    Padding = new Thickness(8, 2, 8, 2),
+                    Background = new SolidColorBrush(Color.FromArgb(isLight ? (byte)22 : (byte)30, 167, 139, 250)),
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                syncPill.Child = new TextBlock
+                {
+                    Text = "正在同步配额…",
+                    FontFamily = new FontFamily("Microsoft YaHei UI, Segoe UI"),
+                    FontSize = 9.8,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = new SolidColorBrush(isLight ? Color.FromRgb(109, 40, 217) : Color.FromRgb(196, 181, 253))
+                };
+                Grid.SetColumn(syncPill, 1);
+                qHeader.Children.Add(syncPill);
+            }
+            else if (needsLogin)
             {
                 TextBlock loginHint = new TextBlock
                 {
-                    Text = "终端运行 agy 登录后同步",
+                    Text = "终端运行 agy 登录",
                     FontFamily = new FontFamily("Microsoft YaHei UI, Segoe UI"),
                     FontSize = 10,
                     Foreground = new SolidColorBrush(Color.FromRgb(251, 191, 36)),
@@ -297,6 +345,33 @@ namespace NekoPing
                 };
                 Grid.SetColumn(loginHint, 1);
                 qHeader.Children.Add(loginHint);
+            }
+            else
+            {
+                Border retryPill = new Border
+                {
+                    CornerRadius = new CornerRadius(8),
+                    Padding = new Thickness(8, 2.5, 8, 2.5),
+                    Background = surfaceBg,
+                    BorderThickness = new Thickness(1),
+                    BorderBrush = surfaceBorder,
+                    Cursor = Cursors.Hand,
+                    ToolTip = "网络或代理刚启动，点击立即重试同步配额"
+                };
+                retryPill.Child = new TextBlock
+                {
+                    Text = "等待网络 · 点此重试 ↻",
+                    FontFamily = new FontFamily("Microsoft YaHei UI, Segoe UI"),
+                    FontSize = 9.8,
+                    Foreground = new SolidColorBrush(isLight ? Color.FromRgb(180, 83, 9) : Color.FromRgb(253, 224, 71))
+                };
+                retryPill.MouseLeftButtonUp += delegate(object s, MouseButtonEventArgs args)
+                {
+                    args.Handled = true;
+                    _controller.ForceRefreshQuotaFromHover();
+                };
+                Grid.SetColumn(retryPill, 1);
+                qHeader.Children.Add(retryPill);
             }
             _rootStack.Children.Add(qHeader);
 

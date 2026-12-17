@@ -7,6 +7,8 @@ using System.IO;
 using System.Net;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Threading;
+using Microsoft.Win32;
 
 namespace NekoPing
 {
@@ -24,7 +26,14 @@ namespace NekoPing
         private readonly Dictionary<string, bool> _subagentCache = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
         private QuotaSnapshot _cachedAgyQuota;
         private DateTime _cachedAgyQuotaAtUtc = DateTime.MinValue;
+        private DateTime _lastAgyAttemptAtUtc = DateTime.MinValue;
         private volatile bool _isRefreshingQuota = false;
+        private volatile bool _hasLiveSyncThisSession = false;
+
+        public event Action<QuotaSnapshot> QuotaRefreshed;
+
+        public bool IsRefreshingQuota { get { return _isRefreshingQuota; } }
+        public bool HasLiveSyncThisSession { get { return _hasLiveSyncThisSession; } }
 
         private static string UsageLogPath
         {
@@ -36,11 +45,17 @@ namespace NekoPing
             get { return Path.Combine(ConfigManager.UserDataDir, "quota.json"); }
         }
 
+        private static string QuotaCachePath
+        {
+            get { return Path.Combine(ConfigManager.UserDataDir, "quota-cache.json"); }
+        }
+
         public AntigravityClient()
         {
             UpdateSessionCredentials(
                 Environment.GetEnvironmentVariable("ANTIGRAVITY_LS_ADDRESS"),
                 Environment.GetEnvironmentVariable("ANTIGRAVITY_CSRF_TOKEN"));
+            LoadPersistedQuotaCache();
         }
 
         public void UpdateSessionCredentials(string lsAddress, string csrfToken)
@@ -645,8 +660,12 @@ namespace NekoPing
             lock (_lock)
             {
                 if (_cachedAgyQuota == null) return true;
-                double ttl = _cachedAgyQuota.HasExternalQuota ? 60.0 : 12.0;
-                return (DateTime.UtcNow - _cachedAgyQuotaAtUtc).TotalSeconds >= ttl;
+                if (_cachedAgyQuota.IsCachedStale || !_cachedAgyQuota.HasExternalQuota)
+                {
+                    // Avoid hammering agy on rapid repeated hovers, but retry promptly after boot/VPN reconnect
+                    return (DateTime.UtcNow - _lastAgyAttemptAtUtc).TotalSeconds >= 10.0;
+                }
+                return (DateTime.UtcNow - _cachedAgyQuotaAtUtc).TotalSeconds >= 60.0;
             }
         }
 
@@ -664,6 +683,7 @@ namespace NekoPing
             if (cached != null)
             {
                 snap.AgyCliFound = cached.AgyCliFound;
+                snap.NeedsLogin = cached.NeedsLogin;
                 if (cached.HasExternalQuota)
                 {
                     CopyQuotaFields(cached, snap);
@@ -673,23 +693,40 @@ namespace NekoPing
             {
                 snap.AgyCliFound = !string.IsNullOrEmpty(FindOfficialAgyCliPath());
             }
+            snap.IsRefreshing = _isRefreshingQuota;
             return snap;
         }
 
         public QuotaSnapshot RefreshQuotaNow()
+        {
+            return RefreshQuotaNow(false);
+        }
+
+        public QuotaSnapshot RefreshQuotaNow(bool force)
         {
             if (_isRefreshingQuota)
             {
                 return ReadQuotaSnapshotCachedOnly();
             }
             _isRefreshingQuota = true;
+            QuotaSnapshot result = null;
             try
             {
-                return ReadQuotaSnapshot();
+                result = ReadQuotaSnapshot(force);
+                return result;
             }
             finally
             {
                 _isRefreshingQuota = false;
+                if (result != null)
+                {
+                    result.IsRefreshing = false;
+                    Action<QuotaSnapshot> handler = QuotaRefreshed;
+                    if (handler != null)
+                    {
+                        try { handler(result); } catch { }
+                    }
+                }
             }
         }
 
@@ -736,6 +773,11 @@ namespace NekoPing
 
         public QuotaSnapshot ReadQuotaSnapshot()
         {
+            return ReadQuotaSnapshot(false);
+        }
+
+        public QuotaSnapshot ReadQuotaSnapshot(bool force)
+        {
             QuotaSnapshot snap = BuildLocalAndFileQuotaSnapshot();
             if (snap.HasExternalQuota)
             {
@@ -743,10 +785,11 @@ namespace NekoPing
             }
 
             // 3. Official documented Antigravity CLI (`agy usage --json`) with smart cache
-            QuotaSnapshot cliQuota = TryReadOfficialAgyCliQuota();
+            QuotaSnapshot cliQuota = TryReadOfficialAgyCliQuota(force);
             if (cliQuota != null)
             {
                 snap.AgyCliFound = cliQuota.AgyCliFound;
+                snap.NeedsLogin = cliQuota.NeedsLogin;
                 if (cliQuota.HasExternalQuota)
                 {
                     CopyQuotaFields(cliQuota, snap);
@@ -760,6 +803,9 @@ namespace NekoPing
         {
             dst.HasExternalQuota = src.HasExternalQuota;
             dst.AgyCliFound = src.AgyCliFound || dst.AgyCliFound;
+            dst.IsCachedStale = src.IsCachedStale;
+            dst.NeedsLogin = src.NeedsLogin;
+            dst.LastSyncedUtcMs = src.LastSyncedUtcMs;
             dst.SourceLabel = src.SourceLabel;
             dst.Groups = src.Groups ?? new List<QuotaBucket>();
             dst.FiveHourRemainingPercent = src.FiveHourRemainingPercent;
@@ -809,18 +855,39 @@ namespace NekoPing
             return null;
         }
 
-        private QuotaSnapshot TryReadOfficialAgyCliQuota()
+        private class AgyExecResult
         {
+            public int ExitCode;
+            public string StdOut;
+            public string StdErr;
+            public bool TimedOut;
+            public long ElapsedMs;
+        }
+
+        private QuotaSnapshot TryReadOfficialAgyCliQuota(bool force)
+        {
+            QuotaSnapshot previousGood = null;
             lock (_lock)
             {
-                if (_cachedAgyQuota != null)
+                if (_cachedAgyQuota != null && _cachedAgyQuota.HasExternalQuota)
                 {
-                    double ttl = _cachedAgyQuota.HasExternalQuota ? 60.0 : 10.0;
-                    if ((DateTime.UtcNow - _cachedAgyQuotaAtUtc).TotalSeconds < ttl)
+                    previousGood = _cachedAgyQuota;
+                }
+                if (!force && _cachedAgyQuota != null)
+                {
+                    if (_cachedAgyQuota.HasExternalQuota && !_cachedAgyQuota.IsCachedStale)
+                    {
+                        if ((DateTime.UtcNow - _cachedAgyQuotaAtUtc).TotalSeconds < 60.0)
+                        {
+                            return _cachedAgyQuota;
+                        }
+                    }
+                    else if ((DateTime.UtcNow - _lastAgyAttemptAtUtc).TotalSeconds < 8.0)
                     {
                         return _cachedAgyQuota;
                     }
                 }
+                _lastAgyAttemptAtUtc = DateTime.UtcNow;
             }
 
             QuotaSnapshot parsed = new QuotaSnapshot();
@@ -828,21 +895,54 @@ namespace NekoPing
             if (!string.IsNullOrEmpty(agyPath))
             {
                 parsed.AgyCliFound = true;
-                string jsonOut = RunAgyCommand(agyPath, "usage --json", 4000);
-                if (!string.IsNullOrWhiteSpace(jsonOut))
+                // Disable Go 1.24+ ML-KEM post-quantum ClientHello by default so VPN TUN adapters
+                // (which can drop >1500B fragmented TLS ClientHello packets) don't hit TLS handshake timeouts.
+                AgyExecResult jsonRes = RunAgyCommand(agyPath, "usage --json", 20000, true);
+                if (jsonRes.ExitCode != 0 && !string.IsNullOrEmpty(jsonRes.StdErr) &&
+                    jsonRes.StdErr.IndexOf("GODEBUG", StringComparison.OrdinalIgnoreCase) >= 0)
                 {
-                    QuotaSnapshot fromJson = ParseQuotaJsonPayload(jsonOut, "agy CLI");
+                    // Future-proof fallback if a newer Go runtime ever removes tlsmlkem
+                    jsonRes = RunAgyCommand(agyPath, "usage --json", 20000, false);
+                }
+
+                if (!string.IsNullOrWhiteSpace(jsonRes.StdOut))
+                {
+                    QuotaSnapshot fromJson = ParseQuotaJsonPayload(jsonRes.StdOut, "agy CLI");
                     if (fromJson != null && fromJson.HasExternalQuota)
                     {
                         fromJson.AgyCliFound = true;
+                        fromJson.IsCachedStale = false;
+                        fromJson.NeedsLogin = false;
+                        fromJson.LastSyncedUtcMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
                         parsed = fromJson;
                     }
                     else
                     {
-                        QuotaSnapshot fromText = ParseAgyUsagePlainText(jsonOut);
+                        QuotaSnapshot fromText = ParseAgyUsagePlainText(jsonRes.StdOut);
                         if (fromText != null && fromText.HasExternalQuota)
                         {
                             fromText.AgyCliFound = true;
+                            fromText.IsCachedStale = false;
+                            fromText.NeedsLogin = false;
+                            fromText.LastSyncedUtcMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                            parsed = fromText;
+                        }
+                    }
+                }
+
+                // Only try plain `agy usage` if `usage --json` exited 0 (format mismatch), never double-wait on network failures
+                if (!parsed.HasExternalQuota && jsonRes.ExitCode == 0 && !jsonRes.TimedOut)
+                {
+                    AgyExecResult textRes = RunAgyCommand(agyPath, "usage", 15000, true);
+                    if (!string.IsNullOrWhiteSpace(textRes.StdOut))
+                    {
+                        QuotaSnapshot fromText = ParseAgyUsagePlainText(textRes.StdOut);
+                        if (fromText != null && fromText.HasExternalQuota)
+                        {
+                            fromText.AgyCliFound = true;
+                            fromText.IsCachedStale = false;
+                            fromText.NeedsLogin = false;
+                            fromText.LastSyncedUtcMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
                             parsed = fromText;
                         }
                     }
@@ -850,16 +950,41 @@ namespace NekoPing
 
                 if (!parsed.HasExternalQuota)
                 {
-                    string textOut = RunAgyCommand(agyPath, "usage", 4000);
-                    if (!string.IsNullOrWhiteSpace(textOut))
+                    string combinedErr = ((jsonRes.StdErr ?? "") + " " + (jsonRes.StdOut ?? "")).ToLowerInvariant();
+                    bool mentionsSignIn = combinedErr.Contains("please sign in") || combinedErr.Contains("not logged in");
+                    // A genuine unauthenticated state returns quickly (< 5s). A >= 6s failure is a network/TLS timeout!
+                    bool likelyTransientNetwork = jsonRes.TimedOut || jsonRes.ElapsedMs >= 5500;
+                    if (mentionsSignIn && !likelyTransientNetwork && previousGood == null && !File.Exists(QuotaCachePath))
                     {
-                        QuotaSnapshot fromText = ParseAgyUsagePlainText(textOut);
-                        if (fromText != null && fromText.HasExternalQuota)
-                        {
-                            fromText.AgyCliFound = true;
-                            parsed = fromText;
-                        }
+                        parsed.NeedsLogin = true;
                     }
+                }
+            }
+
+            if (parsed.HasExternalQuota)
+            {
+                _hasLiveSyncThisSession = true;
+                SavePersistedQuotaCache(parsed);
+                lock (_lock)
+                {
+                    _cachedAgyQuota = parsed;
+                    _cachedAgyQuotaAtUtc = DateTime.UtcNow;
+                    return _cachedAgyQuota;
+                }
+            }
+
+            // Preserve last known good quota (marked stale) rather than wiping the UI on transient boot/VPN hiccups
+            if (previousGood != null && !parsed.NeedsLogin)
+            {
+                QuotaSnapshot preserved = new QuotaSnapshot();
+                CopyQuotaFields(previousGood, preserved);
+                preserved.AgyCliFound = parsed.AgyCliFound || previousGood.AgyCliFound;
+                preserved.IsCachedStale = true;
+                preserved.NeedsLogin = false;
+                lock (_lock)
+                {
+                    _cachedAgyQuota = preserved;
+                    return _cachedAgyQuota;
                 }
             }
 
@@ -871,8 +996,108 @@ namespace NekoPing
             }
         }
 
-        private static string RunAgyCommand(string agyPath, string args, int timeoutMs)
+        private void LoadPersistedQuotaCache()
         {
+            try
+            {
+                if (!File.Exists(QuotaCachePath)) return;
+                string raw = File.ReadAllText(QuotaCachePath, Encoding.UTF8);
+                QuotaSnapshot cached = JsonUtil.Deserialize<QuotaSnapshot>(raw);
+                if (cached == null || !cached.HasExternalQuota || cached.Groups == null || cached.Groups.Count == 0)
+                {
+                    return;
+                }
+                long nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                if (cached.LastSyncedUtcMs > 0 && (nowMs - cached.LastSyncedUtcMs) > (24L * 3600L * 1000L))
+                {
+                    return;
+                }
+                cached.AgyCliFound = true;
+                cached.IsCachedStale = true;
+                cached.NeedsLogin = false;
+                lock (_lock)
+                {
+                    _cachedAgyQuota = cached;
+                    _cachedAgyQuotaAtUtc = DateTime.MinValue;
+                }
+            }
+            catch
+            {
+            }
+        }
+
+        private static void SavePersistedQuotaCache(QuotaSnapshot snap)
+        {
+            if (snap == null || !snap.HasExternalQuota) return;
+            try
+            {
+                if (!Directory.Exists(ConfigManager.UserDataDir))
+                {
+                    Directory.CreateDirectory(ConfigManager.UserDataDir);
+                }
+                File.WriteAllText(QuotaCachePath, JsonUtil.Serialize(snap), new UTF8Encoding(false));
+            }
+            catch
+            {
+            }
+        }
+
+        private static string TryReadWindowsSystemProxyUrl()
+        {
+            try
+            {
+                using (RegistryKey key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Internet Settings", false))
+                {
+                    if (key == null) return "";
+                    object enabledObj = key.GetValue("ProxyEnable");
+                    int enabled = 0;
+                    if (enabledObj is int) enabled = (int)enabledObj;
+                    else if (enabledObj != null) int.TryParse(enabledObj.ToString(), out enabled);
+                    if (enabled != 1) return "";
+
+                    string server = key.GetValue("ProxyServer") as string;
+                    if (string.IsNullOrWhiteSpace(server)) return "";
+                    server = server.Trim();
+
+                    // Handle protocol-specific format like "http=127.0.0.1:7890;https=127.0.0.1:7890"
+                    if (server.Contains("="))
+                    {
+                        string[] parts = server.Split(new char[] { ';' }, StringSplitOptions.RemoveEmptyEntries);
+                        string picked = "";
+                        for (int i = 0; i < parts.Length; i++)
+                        {
+                            string p = parts[i].Trim();
+                            if (p.StartsWith("https=", StringComparison.OrdinalIgnoreCase))
+                            {
+                                picked = p.Substring(6).Trim();
+                                break;
+                            }
+                            if (string.IsNullOrEmpty(picked) && p.StartsWith("http=", StringComparison.OrdinalIgnoreCase))
+                            {
+                                picked = p.Substring(5).Trim();
+                            }
+                        }
+                        server = picked;
+                    }
+
+                    if (string.IsNullOrWhiteSpace(server)) return "";
+                    if (!server.Contains("://"))
+                    {
+                        server = "http://" + server;
+                    }
+                    return server;
+                }
+            }
+            catch
+            {
+                return "";
+            }
+        }
+
+        private static AgyExecResult RunAgyCommand(string agyPath, string args, int timeoutMs, bool disableGoMlkem)
+        {
+            AgyExecResult res = new AgyExecResult { ExitCode = -1, StdOut = "", StdErr = "" };
+            Stopwatch sw = Stopwatch.StartNew();
             try
             {
                 ProcessStartInfo psi = new ProcessStartInfo();
@@ -892,22 +1117,93 @@ namespace NekoPing
                 psi.RedirectStandardOutput = true;
                 psi.RedirectStandardError = true;
                 psi.StandardOutputEncoding = Encoding.UTF8;
+                psi.StandardErrorEncoding = Encoding.UTF8;
 
-                using (Process p = Process.Start(psi))
+                if (disableGoMlkem)
                 {
-                    if (p == null) return "";
-                    string output = p.StandardOutput.ReadToEnd();
+                    string existingGoDebug = Environment.GetEnvironmentVariable("GODEBUG") ?? "";
+                    if (existingGoDebug.IndexOf("tlsmlkem=", StringComparison.OrdinalIgnoreCase) < 0)
+                    {
+                        psi.EnvironmentVariables["GODEBUG"] = string.IsNullOrWhiteSpace(existingGoDebug)
+                            ? "tlsmlkem=0"
+                            : (existingGoDebug.Trim().TrimEnd(',') + ",tlsmlkem=0");
+                    }
+                }
+
+                // Go's net/http does not read Windows Internet Settings system proxy automatically.
+                // Inherit enabled Windows system proxy into HTTPS_PROXY/HTTP_PROXY if unset.
+                if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("HTTPS_PROXY")) &&
+                    string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("https_proxy")))
+                {
+                    string sysProxy = TryReadWindowsSystemProxyUrl();
+                    if (!string.IsNullOrEmpty(sysProxy))
+                    {
+                        psi.EnvironmentVariables["HTTPS_PROXY"] = sysProxy;
+                        psi.EnvironmentVariables["HTTP_PROXY"] = sysProxy;
+                    }
+                }
+
+                StringBuilder outBuf = new StringBuilder();
+                StringBuilder errBuf = new StringBuilder();
+                using (AutoResetEvent outDone = new AutoResetEvent(false))
+                using (AutoResetEvent errDone = new AutoResetEvent(false))
+                using (Process p = new Process())
+                {
+                    p.StartInfo = psi;
+                    p.OutputDataReceived += delegate(object s, DataReceivedEventArgs e)
+                    {
+                        if (e.Data == null)
+                        {
+                            try { outDone.Set(); } catch { }
+                        }
+                        else
+                        {
+                            outBuf.AppendLine(e.Data);
+                        }
+                    };
+                    p.ErrorDataReceived += delegate(object s, DataReceivedEventArgs e)
+                    {
+                        if (e.Data == null)
+                        {
+                            try { errDone.Set(); } catch { }
+                        }
+                        else
+                        {
+                            errBuf.AppendLine(e.Data);
+                        }
+                    };
+
+                    if (!p.Start())
+                    {
+                        res.ElapsedMs = sw.ElapsedMilliseconds;
+                        return res;
+                    }
+                    p.BeginOutputReadLine();
+                    p.BeginErrorReadLine();
+
                     if (!p.WaitForExit(timeoutMs))
                     {
+                        res.TimedOut = true;
                         try { p.Kill(); } catch { }
-                        return "";
+                        res.StdOut = outBuf.ToString();
+                        res.StdErr = errBuf.ToString();
+                        res.ElapsedMs = sw.ElapsedMilliseconds;
+                        return res;
                     }
-                    return p.ExitCode == 0 ? output : "";
+
+                    outDone.WaitOne(1000);
+                    errDone.WaitOne(1000);
+                    res.ExitCode = p.ExitCode;
+                    res.StdOut = outBuf.ToString();
+                    res.StdErr = errBuf.ToString();
+                    res.ElapsedMs = sw.ElapsedMilliseconds;
+                    return res;
                 }
             }
             catch
             {
-                return "";
+                res.ElapsedMs = sw.ElapsedMilliseconds;
+                return res;
             }
         }
 
